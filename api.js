@@ -122,8 +122,12 @@ export const setStaffEnabled=(id,enabled)=>rpc('admin_set_staff_enabled',{p_user
 export const saveOrder=(id,status,notes,reason)=>rpc('update_order',{p_id:id,p_status:status,p_notes:notes,p_reason:reason||''});
 export const saveNote=(id,note,expectedNotes)=>rpc('save_order_notes',{p_id:id,p_notes:note,p_expected_notes:expectedNotes});
 export const saveStatus=(id,status,reason)=>rpc('save_order_status',{p_id:id,p_status:status,p_reason:reason||''});
-export const loadSettings=(product='emperor')=>rpc('admin_product_pixel_config',{p_product:product});
-export const saveSettings=(value,product='emperor')=>rpc('save_product_pixel_config',{p_product:product,p_value:value});
+function pixelSettingsScope(product='emperor',site='ateliser'){
+  if(!['emperor','lyw'].includes(product)||!['ateliser','intaglios'].includes(site))throw Error('请选择有效的像素站点与商品。');
+  return {p_site:site,p_product:product};
+}
+export const loadSettings=(product='emperor',site='ateliser')=>rpc('admin_site_product_pixel_config',pixelSettingsScope(product,site));
+export const saveSettings=(value,product='emperor',site='ateliser')=>rpc('save_site_product_pixel_config',{...pixelSettingsScope(product,site),p_value:value});
 
 const siteProtectionPath = '/functions/v1/manage-site-protection';
 function siteProtectionUrl(site = 'ateliser') {
