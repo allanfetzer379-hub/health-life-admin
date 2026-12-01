@@ -1,4 +1,4 @@
-import * as api from './api.js?v=20261201-multisite';
+import * as api from './api.js?v=20261201-site-pixels';
 import { createSiteProtectionSettings } from './site-protection.js?v=20261201-multisite';
 import { startOrderRealtime } from './order-realtime.js?v=20261112-orders';
 import {statuses,dateKey,normalizePhone,csv,ordersInDateRange} from './model.js?v=20261116-date-summary';
@@ -627,21 +627,59 @@ async function updateStatus(id,status,reason=''){
 async function copyText(text){try{await navigator.clipboard.writeText(text);toast('客户信息已复制');}catch{toast('复制未成功，请在详情中手动复制。');}}
 
 const pixelPlatforms={facebook:'FB',tiktok:'TikTok'};
-const pixelDrafts=new Map(['emperor','lyw'].map(product=>[product,{
+const pixelSites={ateliser:'ateliser.top',intaglios:'intaglios.top'};
+const pixelProducts={emperor:'帝皇鹿精丸',lyw:'龙阳丸'};
+const pixelScope=(site,product)=>site+':'+product;
+const pixelDrafts=new Map(Object.keys(pixelSites).flatMap(site=>Object.keys(pixelProducts).map(product=>[pixelScope(site,product),{
   value:null,loading:false,saving:false,dirty:false,error:false,feedback:''
-}]));
+}])));
+let pixelSite='ateliser';
 let pixelProduct='emperor';
+const pixelState=()=>pixelDrafts.get(pixelScope(pixelSite,pixelProduct));
+const pixelSaving=()=>[...pixelDrafts.values()].some(state=>state.saving);
+const selectedPixelScope=(site,product)=>site===pixelSite&&product===pixelProduct;
+
+function checkedPixelConfig(config,site,product){
+  if(config?.site!==site||config?.product!==product){
+    throw Error('像素设置与所选站点或商品不一致，请重新加载。');
+  }
+  const value={};
+  for(const platform of Object.keys(pixelPlatforms)){
+    if(!Array.isArray(config[platform])||config[platform].some(item=>
+      !item||typeof item.id!=='string'||typeof item.enabled!=='boolean')){
+      throw Error('像素设置返回格式错误。');
+    }
+    value[platform]=config[platform].map(item=>({id:item.id,enabled:item.enabled}));
+  }
+  return value;
+}
 
 function renderPixelControls(){
-  const state=pixelDrafts.get(pixelProduct);
+  const state=pixelState();
+  const saving=pixelSaving();
+  const siteSelect=$('#pixel-site');
+  if(siteSelect){
+    siteSelect.value=pixelSite;
+    siteSelect.disabled=saving;
+    for(const option of siteSelect.options){
+      const dirty=Object.keys(pixelProducts).some(product=>pixelDrafts.get(pixelScope(option.value,product))?.dirty);
+      option.textContent=pixelSites[option.value]+(dirty?'（有未保存）':'');
+    }
+  }
   for(const button of $('#pixel-settings').querySelectorAll('[data-pixel-product]')){
     const product=button.dataset.pixelProduct;
     button.setAttribute('aria-pressed',String(product===pixelProduct));
-    button.querySelector('[data-pixel-draft]').hidden=!pixelDrafts.get(product).dirty;
+    button.disabled=saving;
+    button.querySelector('[data-pixel-draft]').hidden=!pixelDrafts.get(pixelScope(pixelSite,product)).dirty;
   }
-  $('#pixel-fields').disabled=!state.value||state.loading||state.saving;
+  const scopeLabel=pixelSites[pixelSite]+' · '+pixelProducts[pixelProduct];
+  const scopeHint=$('#pixel-scope-hint');
+  if(scopeHint)scopeHint.textContent='当前配置：'+scopeLabel;
+  $('#pixel-fields').setAttribute('aria-label',scopeLabel+'的像素');
+  $('#pixel-fields').disabled=!state.value||state.loading||saving;
   $('#retry-pixel-settings').hidden=Boolean(state.value)||!state.error;
-  $('#save-settings').disabled=!state.value||!state.dirty||state.saving;
+  $('#retry-pixel-settings').disabled=state.loading||saving;
+  $('#save-settings').disabled=!state.value||!state.dirty||state.loading||saving;
   $('#save-settings').textContent=state.saving?'保存中…':'保存像素设置';
   const feedback=$('#settings-feedback');
   feedback.textContent=state.feedback;
@@ -649,7 +687,7 @@ function renderPixelControls(){
 }
 
 function renderPixels(){
-  const {value,loading}=pixelDrafts.get(pixelProduct);
+  const {value,loading}=pixelState();
   for(const [platform,label] of Object.entries(pixelPlatforms)){
     const list=$('#'+platform+'-pixels');
     if(!value?.[platform]?.length){
@@ -676,30 +714,25 @@ function renderPixels(){
   renderPixelControls();
 }
 
-async function loadPixelSettings(product=pixelProduct){
+async function loadPixelSettings(product=pixelProduct,site=pixelSite){
   if(!isAdmin())return;
-  const state=pixelDrafts.get(product);
-  if(state.value||state.loading)return;
-  Object.assign(state,{loading:true,error:false,feedback:'正在加载像素设置…'});
-  if(product===pixelProduct)renderPixels();
+  const state=pixelDrafts.get(pixelScope(site,product));
+  if(!state||state.value||state.loading||state.saving)return;
+  Object.assign(state,{value:null,dirty:false,loading:true,error:false,feedback:'正在加载像素设置…'});
+  if(selectedPixelScope(site,product))renderPixels();
   try{
-    const config=await api.loadSettings(product);
-    if(!Object.keys(pixelPlatforms).every(platform=>Array.isArray(config?.[platform]))){
-      throw Error('像素设置返回格式错误。');
-    }
-    state.value=config;
-    state.feedback='';
+    const config=await api.loadSettings(product,site);
+    Object.assign(state,{value:checkedPixelConfig(config,site,product),dirty:false,feedback:''});
   }catch(error){
-    state.error=true;
-    state.feedback=error.message||'无法加载像素设置，请重试。';
+    Object.assign(state,{value:null,dirty:false,error:true,feedback:error.message||'无法加载像素设置，请重试。'});
   }finally{
     state.loading=false;
-    if(product===pixelProduct)renderPixels();
+    if(selectedPixelScope(site,product))renderPixels();
   }
 }
 
 function pixelSettingsChanged(){
-  Object.assign(pixelDrafts.get(pixelProduct),{dirty:true,error:false,feedback:'有未保存的修改'});
+  Object.assign(pixelState(),{dirty:true,error:false,feedback:'有未保存的修改'});
   renderPixelControls();
 }
 
@@ -709,17 +742,18 @@ pixelSettingsPanel.addEventListener('click',event=>{
   const button=event.target.closest('button');
   if(!button)return;
   const {pixelProduct:product,addPixel,deletePixel,pixelIndex}=button.dataset;
-  if(product&&pixelDrafts.has(product)){
+  if(product&&Object.hasOwn(pixelProducts,product)){
+    if(pixelSaving())return;
     pixelProduct=product;
     renderPixels();
     void loadPixelSettings();
     return;
   }
-  const state=pixelDrafts.get(pixelProduct);
-  if(!state.value||state.saving)return;
-  if(addPixel){
+  const state=pixelState();
+  if(!state.value||state.loading||pixelSaving())return;
+  if(addPixel&&Object.hasOwn(pixelPlatforms,addPixel)){
     state.value[addPixel].push({id:'',enabled:true});
-  }else if(deletePixel){
+  }else if(deletePixel&&Object.hasOwn(pixelPlatforms,deletePixel)){
     state.value[deletePixel].splice(Number(pixelIndex),1);
   }else return;
   pixelSettingsChanged();
@@ -729,25 +763,41 @@ pixelSettingsPanel.addEventListener('click',event=>{
 
 pixelSettingsPanel.addEventListener('input',event=>{
   const {pixelPlatform,pixelIndex}=event.target.dataset;
-  const state=pixelDrafts.get(pixelProduct);
-  if(!isAdmin()||!pixelPlatform||!state.value||state.saving)return;
-  state.value[pixelPlatform][Number(pixelIndex)].id=event.target.value;
+  const state=pixelState();
+  if(!isAdmin()||!Object.hasOwn(pixelPlatforms,pixelPlatform)||!state.value||state.loading||pixelSaving())return;
+  const item=state.value[pixelPlatform][Number(pixelIndex)];
+  if(!item)return;
+  item.id=event.target.value;
   pixelSettingsChanged();
 });
 
 pixelSettingsPanel.addEventListener('change',event=>{
+  if(event.target===$('#pixel-site')){
+    const site=event.target.value;
+    if(!isAdmin()||!Object.hasOwn(pixelSites,site)||pixelSaving()){
+      event.target.value=pixelSite;
+      return;
+    }
+    pixelSite=site;
+    renderPixels();
+    void loadPixelSettings();
+    return;
+  }
   const {pixelToggle,pixelIndex}=event.target.dataset;
-  const state=pixelDrafts.get(pixelProduct);
-  if(!isAdmin()||!pixelToggle||!state.value||state.saving)return;
-  state.value[pixelToggle][Number(pixelIndex)].enabled=event.target.checked;
+  const state=pixelState();
+  if(!isAdmin()||!Object.hasOwn(pixelPlatforms,pixelToggle)||!state.value||state.loading||pixelSaving())return;
+  const item=state.value[pixelToggle][Number(pixelIndex)];
+  if(!item)return;
+  item.enabled=event.target.checked;
   pixelSettingsChanged();
 });
 
 $('#retry-pixel-settings').onclick=()=>loadPixelSettings();
 $('#save-settings').onclick=async()=>{
+  const site=pixelSite;
   const product=pixelProduct;
-  const state=pixelDrafts.get(product);
-  if(!isAdmin()||!state.value||!state.dirty||state.saving)return;
+  const state=pixelDrafts.get(pixelScope(site,product));
+  if(!isAdmin()||!state.value||!state.dirty||state.loading||pixelSaving())return;
   const saved={};
   for(const [platform,label] of Object.entries(pixelPlatforms)){
     const seen=new Set();
@@ -768,15 +818,17 @@ $('#save-settings').onclick=async()=>{
   Object.assign(state,{saving:true,error:false,feedback:'正在保存像素设置…'});
   renderPixelControls();
   try{
-    await api.saveSettings(saved,product);
-    Object.assign(state,{value:saved,dirty:false,feedback:'像素设置已保存'});
-    toast((product==='emperor'?'帝皇鹿精丸':'龙阳丸')+'像素设置已保存');
+    await api.saveSettings(saved,product,site);
+    const confirmed=checkedPixelConfig(await api.loadSettings(product,site),site,product);
+    if(JSON.stringify(confirmed)!==JSON.stringify(saved))throw Error('保存结果与提交内容不一致，请重新核对。');
+    Object.assign(state,{value:confirmed,dirty:false,feedback:'像素设置已保存'});
+    toast(pixelSites[site]+' · '+pixelProducts[product]+'像素设置已保存');
   }catch(error){
     state.error=true;
     state.feedback=error.message||'保存像素设置失败，请重试。';
   }finally{
     state.saving=false;
-    if(product===pixelProduct)renderPixels();
+    if(selectedPixelScope(site,product))renderPixels();
     else renderPixelControls();
   }
 };
