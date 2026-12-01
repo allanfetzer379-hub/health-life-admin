@@ -126,7 +126,11 @@ export const loadSettings=(product='emperor')=>rpc('admin_product_pixel_config',
 export const saveSettings=(value,product='emperor')=>rpc('save_product_pixel_config',{p_product:product,p_value:value});
 
 const siteProtectionPath = '/functions/v1/manage-site-protection';
-export const loadSiteProtection = () => request(siteProtectionPath, { auth: true });
-export const saveSiteProtection = value => request(siteProtectionPath, { method: 'PUT', body: value, auth: true });
+function siteProtectionUrl(site = 'ateliser') {
+  if (site !== 'ateliser' && site !== 'intaglios') throw new Error('请选择有效的防护站点。');
+  return siteProtectionPath + '?site=' + encodeURIComponent(site);
+}
+export const loadSiteProtection = (site = 'ateliser') => request(siteProtectionUrl(site), { auth: true });
+export const saveSiteProtection = (value, site = 'ateliser') => request(siteProtectionUrl(site), { method: 'PUT', body: value, auth: true });
 
 export async function passwordLogin(email,password){save(await request('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}));}

@@ -308,3 +308,22 @@ body[data-role="admin"] .table-tools {
     flex: 1 0 100%;
   }
 }
+
+.protection-site-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 20px;
+}
+
+.protection-site-row label {
+  margin: 0;
+  font-weight: 600;
+}
+
+.protection-site-row select {
+  min-height: 44px;
+  max-width: 100%;
+  min-width: min(220px, 100%);
+}
