@@ -10,9 +10,22 @@ const ruleDescription = 'NK landing protection (managed by NK admin)';
 const transformPhase = 'http_request_late_transform';
 const legacyEntrypoint = '/phases/http_request_firewall_custom/entrypoint';
 const redirectMarker = 'x-nk-access-redirect';
-const hostFilter = 'http.host in {"ateliser.top" "www.ateliser.top"}';
 const phoneFilter = '(http.user_agent contains "iPhone" or (http.user_agent contains "Android" and http.user_agent contains "Mobile"))';
 const botFilter = 'cf.verified_bot_category in {"AI Crawler" "AI Assistant"}';
+
+const protectionSites = {
+  ateliser: {
+    hosts: ['ateliser.top', 'www.ateliser.top'],
+    zoneEnvironment: 'NK_CLOUDFLARE_ZONE_ID',
+    tokenEnvironment: 'NK_CLOUDFLARE_WAF_TOKEN',
+  },
+  intaglios: {
+    hosts: ['intaglios.top', 'www.intaglios.top'],
+    zoneEnvironment: 'NK_CLOUDFLARE_INTAGLIOS_ZONE_ID',
+    tokenEnvironment: 'NK_CLOUDFLARE_INTAGLIOS_WAF_TOKEN',
+  },
+} as const;
+type SiteId = keyof typeof protectionSites;
 
 type Protection = { enabled: boolean; whitelist: string[]; vpnEnabled: boolean };
 type AppliedProtection = { settings: Protection; vpnExits: string[] };
@@ -71,7 +84,17 @@ function readVpnExits(): string[] {
   return [...new Set(exits as string[])];
 }
 
-function expressionFor(whitelist: string[], vpnExits: string[] = []): string {
+function requestedSite(request: Request): SiteId {
+  const sites = new URL(request.url).searchParams.getAll('site');
+  if (!sites.length) return 'ateliser';
+  if (sites.length !== 1 || !Object.hasOwn(protectionSites, sites[0])) {
+    throw new RequestError(400, '请选择有效的防护站点。');
+  }
+  return sites[0] as SiteId;
+}
+
+function expressionFor(site: SiteId, whitelist: string[], vpnExits: string[] = []): string {
+  const hostFilter = `http.host in {${protectionSites[site].hosts.map(host => `"${host}"`).join(' ')}}`;
   const checks = [hostFilter];
   if (whitelist.length) checks.push(`not ip.src in {${whitelist.join(' ')}}`);
   const blocks = ['ip.src.country ne "TW"', `not ${phoneFilter}`, botFilter];
@@ -86,7 +109,7 @@ function managedRule(ruleset: CloudflareRuleset | null): CloudflareRule | null {
   return matches[0] ?? null;
 }
 
-function protectionFrom(rule: CloudflareRule | null, action = 'rewrite'): AppliedProtection {
+function protectionFrom(site: SiteId, rule: CloudflareRule | null, action = 'rewrite'): AppliedProtection {
   if (!rule) return { settings: { enabled: false, whitelist: [], vpnEnabled: false }, vpnExits: [] };
   try {
     const whitelistClause = /\s+and\s+not\s+ip\.src\s+in\s+\{([^{}]+)\}/;
@@ -105,7 +128,7 @@ function protectionFrom(rule: CloudflareRule | null, action = 'rewrite'): Applie
         (action === 'rewrite' && (Object.keys(rule.action_parameters ?? {}).length !== 1 ||
           !headers || Object.keys(headers).length !== 1 || marker?.operation !== 'set' ||
           marker.value !== '1' || marker.expression !== undefined || Object.keys(marker).length !== 2)) ||
-        expression !== expressionFor(whitelist, vpnExits as string[])) {
+        expression !== expressionFor(site, whitelist, vpnExits as string[])) {
       throw new Error('Unexpected managed rule');
     }
     return {
@@ -153,11 +176,16 @@ async function requireAdmin(authorization: string | null) {
   if (await admin.json() !== true) throw new RequestError(403, '此账号没有管理落地页防护的权限。');
 }
 
-function cloudflareClient() {
-  const zoneId = Deno.env.get('NK_CLOUDFLARE_ZONE_ID');
-  const token = Deno.env.get('NK_CLOUDFLARE_WAF_TOKEN');
+function cloudflareClient(site: SiteId) {
+  const configuration = protectionSites[site];
+  const zoneId = Deno.env.get(configuration.zoneEnvironment);
+  const token = Deno.env.get(configuration.tokenEnvironment) ||
+    (site === 'intaglios' ? Deno.env.get('NK_CLOUDFLARE_WAF_TOKEN') : undefined);
   if (!zoneId || !/^[a-f0-9]{32}$/i.test(zoneId) || !token) {
     throw new RequestError(503, '落地页防护尚未连接 Cloudflare。');
+  }
+  if (site !== 'ateliser' && zoneId.toLowerCase() === Deno.env.get('NK_CLOUDFLARE_ZONE_ID')?.toLowerCase()) {
+    throw new RequestError(503, '新站点必须连接独立的 Cloudflare 域名区域。');
   }
   const base = `https://api.cloudflare.com/client/v4/zones/${zoneId}/rulesets`;
   const entrypoint = `/phases/${transformPhase}/entrypoint`;
@@ -222,29 +250,31 @@ Deno.serve(async (request: Request) => {
 
   try {
     await requireAdmin(request.headers.get('authorization'));
+    const site = requestedSite(request);
+    const settingsReply = (settings: Protection) => reply({ ...settings, site });
     const patch = request.method === 'PUT' ? await readProtection(request) : null;
     const validateOnly = new URL(request.url).searchParams.get('validate') === 'true';
-    const cloudflare = cloudflareClient();
+    const cloudflare = cloudflareClient(site);
     const [entry, legacyEntry] = await Promise.all([cloudflare(), cloudflare(legacyEntrypoint)]);
     const rule = managedRule(entry);
     const legacyRule = managedRule(legacyEntry);
-    const legacy = protectionFrom(legacyRule, 'block');
-    const current = rule ? protectionFrom(rule) : legacy;
+    const legacy = protectionFrom(site, legacyRule, 'block');
+    const current = rule ? protectionFrom(site, rule) : legacy;
     if (!patch) {
       if (rule && legacyRule?.enabled && !sameProtection(current, legacy)) {
         throw new RequestError(409, '防护规则迁移尚未完成，请重试刚才的保存操作。');
       }
-      return reply(current.settings);
+      return settingsReply(current.settings);
     }
 
     const settings = { ...current.settings, ...patch };
     const vpnExits = !settings.vpnEnabled ? [] : patch.vpnEnabled ? readVpnExits() : current.vpnExits;
     const next = { settings, vpnExits };
-    if (!validateOnly && rule && !legacyRule?.enabled && sameProtection(current, next)) return reply(current.settings);
+    if (!validateOnly && rule && !legacyRule?.enabled && sameProtection(current, next)) return settingsReply(current.settings);
     if (legacyRule?.enabled && !/^[a-f0-9]{32}$/i.test(legacyRule.id)) {
       throw new RequestError(502, '无法核对原 Cloudflare 规则 ID。');
     }
-    const expression = expressionFor(settings.whitelist, vpnExits);
+    const expression = expressionFor(site, settings.whitelist, vpnExits);
     if (expression.length > maxExpressionLength) {
       throw new RequestError(502, '防护规则超过 Cloudflare 长度限制，请检查拦截名单。');
     }
@@ -275,17 +305,17 @@ Deno.serve(async (request: Request) => {
     } : null;
     await cloudflare(path + '?dry_run=true', method, body);
     if (legacyPath) await cloudflare(legacyPath + '?dry_run=true', 'PATCH', legacyDefinition);
-    if (validateOnly) return reply({ valid: true });
+    if (validateOnly) return reply({ valid: true, site });
     await cloudflare(path, method, body);
     const saved = managedRule(await cloudflare());
-    const effective = protectionFrom(saved);
+    const effective = protectionFrom(site, saved);
     if (!saved || !sameProtection(effective, next)) {
       throw new RequestError(502, 'Cloudflare 尚未确认防护设置，请刷新后核对。');
     }
     if (legacyRule?.enabled) {
       const latestLegacy = managedRule(await cloudflare(legacyEntrypoint));
       if (!latestLegacy || latestLegacy.id !== legacyRule.id ||
-          !sameProtection(protectionFrom(latestLegacy, 'block'), legacy)) {
+          !sameProtection(protectionFrom(site, latestLegacy, 'block'), legacy)) {
         throw new RequestError(409, '原防护规则在迁移期间发生变更，请刷新后重试。');
       }
       await cloudflare(legacyPath!, 'PATCH', legacyDefinition);
@@ -293,9 +323,9 @@ Deno.serve(async (request: Request) => {
       if (!retired || retired.enabled || retired.id !== legacyRule.id) {
         throw new RequestError(502, '跳转规则已保存，原拦截规则尚未停用，请重试保存。');
       }
-      protectionFrom(retired, 'block');
+      protectionFrom(site, retired, 'block');
     }
-    return reply(effective.settings);
+    return settingsReply(effective.settings);
   } catch (error) {
     if (error instanceof RequestError) return reply({ message: error.message }, error.status);
     console.warn('NK protection request failed', error instanceof Error ? error.name : 'unknown');

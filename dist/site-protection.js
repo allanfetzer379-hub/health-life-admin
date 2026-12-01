@@ -8,9 +8,13 @@ export function createSiteProtectionSettings(document, { loadSiteProtection, sav
   const save = document.getElementById('save-protection-whitelist');
   const feedback = document.getElementById('protection-feedback');
   const retry = document.getElementById('retry-protection');
+  const siteSelect = document.getElementById('protection-site');
+  const sites = new Set(['ateliser', 'intaglios']);
+  let site = 'ateliser';
   let current;
   let busy = false;
   let loadFailed = false;
+  if (siteSelect) siteSelect.value = site;
 
   function readDraft() {
     return [...new Set(whitelist.value.split(/\r?\n/).map(ip => ip.trim()).filter(Boolean))];
@@ -26,6 +30,7 @@ export function createSiteProtectionSettings(document, { loadSiteProtection, sav
   }
 
   function render() {
+    if (siteSelect) siteSelect.disabled = busy;
     fields.disabled = busy || loadFailed || !current;
     toggle.disabled = fields.disabled;
     vpnToggle.disabled = fields.disabled || typeof current?.vpnEnabled !== 'boolean';
@@ -44,18 +49,25 @@ export function createSiteProtectionSettings(document, { loadSiteProtection, sav
         (result.vpnEnabled !== undefined && typeof result.vpnEnabled !== 'boolean')) {
       throw new Error('服务器返回的防护设置格式不正确。');
     }
+    if ((result.site !== undefined && result.site !== site) ||
+        (site !== 'ateliser' && result.site !== site)) {
+      throw new Error('服务器尚未确认所选站点，请刷新后重试。');
+    }
     current = result;
     if (!keepWhitelistDraft) whitelist.value = current.whitelist.join('\n');
   }
 
   async function open() {
     if (busy || whitelistChanged()) return;
+    current = undefined;
+    whitelist.value = '';
+    loadFailed = false;
     busy = true;
     retry.hidden = true;
     showFeedback('正在读取防护设置…');
     render();
     try {
-      applyResult(await loadSiteProtection());
+      applyResult(await loadSiteProtection(site));
       loadFailed = false;
       showFeedback('');
     } catch (error) {
@@ -80,7 +92,7 @@ export function createSiteProtectionSettings(document, { loadSiteProtection, sav
     showFeedback({ vpn: '正在切换 VPN 拦截…', protection: '正在切换防护…', whitelist: '正在保存白名单…' }[action]);
     render();
     try {
-      const result = await saveSiteProtection(settings);
+      const result = await saveSiteProtection(settings, site);
       if (changingVpn && result?.vpnEnabled !== settings.vpnEnabled) {
         throw new Error('服务尚未确认 VPN 拦截设置，请刷新后核对。');
       }
@@ -103,6 +115,21 @@ export function createSiteProtectionSettings(document, { loadSiteProtection, sav
     }
   }
 
+  siteSelect?.addEventListener('change', async () => {
+    const nextSite = siteSelect.value;
+    if (busy || !sites.has(nextSite)) {
+      siteSelect.value = site;
+      return;
+    }
+    if (nextSite === site) return;
+    if (whitelistChanged()) {
+      siteSelect.value = site;
+      showFeedback('白名单有未保存的修改，请先保存后再切换站点。', true);
+      return;
+    }
+    site = nextSite;
+    await open();
+  });
   retry.addEventListener('click', open);
   whitelist.addEventListener('input', () => {
     showFeedback(whitelistChanged() ? '白名单有未保存的修改。' : '');

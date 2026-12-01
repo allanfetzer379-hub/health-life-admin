@@ -1,5 +1,5 @@
-import * as api from './api.js?v=20261116-staff-trash';
-import { createSiteProtectionSettings } from './site-protection.js?v=20261111-vpn';
+import * as api from './api.js?v=20261201-multisite';
+import { createSiteProtectionSettings } from './site-protection.js?v=20261201-multisite';
 import { startOrderRealtime } from './order-realtime.js?v=20261112-orders';
 import {statuses,dateKey,normalizePhone,csv,ordersInDateRange} from './model.js?v=20261116-date-summary';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
