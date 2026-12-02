@@ -1,7 +1,7 @@
-import * as api from './api.js?v=20261201-site-pixels';
+import * as api from './api.js?v=20261202-order-site';
 import { createSiteProtectionSettings } from './site-protection.js?v=20261201-multisite';
 import { startOrderRealtime } from './order-realtime.js?v=20261112-orders';
-import {statuses,dateKey,normalizePhone,csv,ordersInDateRange} from './model.js?v=20261116-date-summary';
+import {statuses,dateKey,normalizePhone,csv,ordersInDateRange} from './model.js?v=20261202-order-site';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const employeeEntry=document.body.dataset.entry==='staff';
 const siteProtection = createSiteProtectionSettings(document, api);
@@ -24,6 +24,26 @@ const canViewDeletedOrders=()=>isAdmin()||currentRole==='staff';
 const viewingDeletedOrders=()=>canViewDeletedOrders()&&listMode==='deleted';
 const staffTrash=()=>viewingDeletedOrders()&&currentRole==='staff';
 const listOrders=()=>viewingDeletedOrders()?deletedOrders:orders;
+const unknownOrderSite='@unrecorded';
+const orderSiteValue=order=>order.siteHost||unknownOrderSite;
+const orderSiteLabel=order=>order.siteHost||'未记录';
+const orderSiteSelect=$('#order-site');
+function renderOrderSiteFilter(){
+  orderSiteSelect.hidden=!isAdmin();
+  if(!isAdmin())return;
+  const sites=[...new Set(listOrders().map(order=>order.siteHost).filter(Boolean))].sort();
+  const value=orderSiteSelect.value;
+  const choices=[['','全部站点'],...sites.map(site=>[site,site]),[unknownOrderSite,'站点未记录']];
+  const options=orderSiteSelect.options;
+  if(options.length===choices.length&&choices.every(([key],index)=>options[index].value===key))return;
+  orderSiteSelect.innerHTML=choices.map(([key,label])=>`<option value="${esc(key)}">${esc(label)}</option>`).join('');
+  orderSiteSelect.value=choices.some(([key])=>key===value)?value:'';
+}
+function ordersInSelectedScope(){
+  const dateOrders=ordersInDateRange(listOrders(),$('#from').value,$('#to').value);
+  const site=isAdmin()?orderSiteSelect.value:'';
+  return site?dateOrders.filter(order=>orderSiteValue(order)===site):dateOrders;
+}
 const ordersLabel=()=>currentRole==='staff'?'我的订单':'全部订单';
 const time=d=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(d));
 function makeDisplayIds(rows){const map=new Map(),counts=new Map();[...rows].sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id)).forEach(o=>{const day=dateKey(o.createdAt),next=(counts.get(day)||0)+1;counts.set(day,next);map.set(o.id,`NK-${day.replaceAll('-','')}-${String(next).padStart(3,'0')}`);});return map;}
@@ -365,7 +385,7 @@ function bindNoteActions(){
   window.addEventListener('resize',showExpandableNotes);
 }
 
-function filtered(dateOrders=ordersInDateRange(listOrders(),$('#from').value,$('#to').value)){const q=$('#search').value.trim().toLowerCase();return dateOrders.filter(o=>(listMode==='all'||viewingDeletedOrders()||(listMode==='pending'?['new','contacted'].includes(o.status):o.status==='completed'))&&(!q||[o.name,o.phone,o.id,displayId(o),normalizePhone(o.phone)].some(v=>String(v??'').toLowerCase().includes(q))||(/[0-9]/.test(q)&&normalizePhone(o.phone).includes(normalizePhone(q))))&&(!$('#status').value||o.status===$('#status').value)&&(!$('#source').value||o.source===$('#source').value)&&(!$('#ad-id').value.trim()||String(o.adId||'').toLowerCase().includes($('#ad-id').value.trim().toLowerCase()))&&($('#duplicate').value!=='yes'||o.isDuplicate)&&($('#duplicate').value!=='no'||!o.isDuplicate)).sort((a,b)=>viewingDeletedOrders()?b.deletedAt.localeCompare(a.deletedAt)||a.id.localeCompare(b.id):b.createdAt.localeCompare(a.createdAt));}
+function filtered(dateOrders=ordersInSelectedScope()){const q=$('#search').value.trim().toLowerCase();return dateOrders.filter(o=>(listMode==='all'||viewingDeletedOrders()||(listMode==='pending'?['new','contacted'].includes(o.status):o.status==='completed'))&&(!q||[o.name,o.phone,o.id,displayId(o),normalizePhone(o.phone)].some(v=>String(v??'').toLowerCase().includes(q))||(/[0-9]/.test(q)&&normalizePhone(o.phone).includes(normalizePhone(q))))&&(!$('#status').value||o.status===$('#status').value)&&(!$('#source').value||o.source===$('#source').value)&&(!$('#ad-id').value.trim()||String(o.adId||'').toLowerCase().includes($('#ad-id').value.trim().toLowerCase()))&&($('#duplicate').value!=='yes'||o.isDuplicate)&&($('#duplicate').value!=='no'||!o.isDuplicate)).sort((a,b)=>viewingDeletedOrders()?b.deletedAt.localeCompare(a.deletedAt)||a.id.localeCompare(b.id):b.createdAt.localeCompare(a.createdAt));}
 function renderOrderRow(order){
   const id=esc(order.id);
   const deleted=Boolean(order.deletedAt);
@@ -398,6 +418,7 @@ function renderOrderRow(order){
         <span class="short-id">${esc(displayId(order))}</span>${deleted?`<span class="customer">${esc(order.name)}</span>`:`<button class="customer" data-detail="${id}">${esc(order.name)}</button>`}
         <span class="badge ${order.isDuplicate?'dup':'fresh'}" title="${esc(duplicateReasons)}">${order.isDuplicate?'重粉':'新客户'}</span>
         <span class="source-chip">${esc(order.source)}</span><span class="ad-chip">广告 ID：${esc(order.adId||'未记录')}</span>
+        ${isAdmin()?`<span class="source-chip">站点 · ${esc(orderSiteLabel(order))}</span>`:''}
       </div>
       <div class="order-meta">
         <span>电话 <strong class="mono">${esc(order.phone)}</strong></span><span>${esc(order.product)} × ${order.quantity}</span>
@@ -434,7 +455,8 @@ function render(){
   search.placeholder=limited?'搜索订单编号':'搜索姓名、电话或订单编号';
   search.setAttribute('aria-label',limited?'搜索订单编号':'搜索订单');
   for(const id of ['ad-id','source','duplicate'])$('#'+id).hidden=limited;
-  const dateOrders=ordersInDateRange(listOrders(),from,to);
+  renderOrderSiteFilter();
+  const dateOrders=ordersInSelectedScope();
   const all=filtered(dateOrders);
   $('#list-title').firstChild.textContent=(trash?'已删除订单':ordersLabel())+' ';
   $('#stats').hidden=trash;
@@ -447,7 +469,7 @@ function render(){
   const hasRange=!!(from||to);
   const orderLabel=isToday?'今日订单':hasRange?'区间订单':'全部订单';
   const dateScope=isToday?'今日':hasRange?'所选日期内':'';
-  const orderDetail=dateScope+(isAdmin()?'收到的全部订单':'分配给我的订单');
+  const orderDetail=dateScope+(isAdmin()?(orderSiteSelect.value?'所选站点的订单':'收到的全部订单'):'分配给我的订单');
   const stats=[
     [orderLabel,dateOrders.length,orderDetail,'▤'],
     ['待联系',dateOrders.filter(order=>order.status==='new').length,'及时联系，把握每次机会','◷'],
@@ -485,7 +507,7 @@ function render(){
   $('#select-page').checked=!!rows.length&&rows.every(order=>selected.has(order.id));
   $('#select-page').indeterminate=rows.some(order=>selected.has(order.id))&&!$('#select-page').checked;
 }
-function clear(){for(const id of ['search','ad-id','status','duplicate','source','from','to'])$('#'+id).value='';
+function clear(){for(const id of ['search','ad-id','status','duplicate','source','order-site','from','to'])$('#'+id).value='';
 document.querySelectorAll('[data-days]').forEach(b=>b.classList.toggle('chosen',b.dataset.days==='all'));page=1;listMode=viewingDeletedOrders()?'deleted':'all';
 document.querySelectorAll('[data-list]').forEach(b=>b.classList.toggle('active',b.dataset.list===listMode));selected.clear();render();}
 function duplicateDetails(order){
@@ -525,6 +547,7 @@ function openDetail(id,preserve=false){
       <dt>商品</dt><dd>${esc(order.product)} × ${order.quantity}</dd>
       <dt>订单金额</dt><dd>NT$ ${order.price.toLocaleString()}</dd>
       <dt>来源</dt><dd>${esc(order.source)}</dd><dt>广告来源 ID</dt><dd>${esc(order.adId||'未记录')}</dd>
+      ${isAdmin()?`<dt>下单站点</dt><dd>${esc(orderSiteLabel(order))}</dd>`:''}
       <dt>IP 地区</dt><dd>${esc(orderLocation(order)||'未识别')} <a class="geo-credit" href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">DB-IP</a></dd>
       ${isAdmin()?`<dt>下单 IP</dt><dd class="mono">${esc(order.ip||'未记录')}</dd><dt>下单设备</dt><dd>${esc(order.device||'未记录')}</dd>`:''}
     </dl>
@@ -570,7 +593,7 @@ if(viewingDeletedOrders()){clear();openDeletedOrders();}
 else {if(listMode==='all')setTodayFilter();render();}}const close=e.target.closest('[data-close]');if(close)$('#'+close.dataset.close).close();const detail=e.target.closest('[data-detail]');if(detail)openDetail(detail.dataset.detail);const nav=e.target.closest('[data-view]');if(nav&&(nav.dataset.view==='orders'||isAdmin())){view=nav.dataset.view;
 document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b===nav));$('#orders-view').hidden=view==='settings';$('#settings-view').hidden=view!=='settings';$('#crumb').textContent=view==='settings'?'系统设置':ordersLabel();$('#page-title').textContent='订单工作台';$('#list-title').firstChild.textContent=ordersLabel()+' ';listMode='all';clear();if(view==='settings'){siteProtection.open();void loadPixelSettings();refreshStaff().catch(error=>staffFeedback(error.message,true));}else{setTodayFilter();render();}}const quick=e.target.closest('[data-days]');if(quick){const d=quick.dataset.days;const now=new Date();const end=dateKey(now);let start=end;if(d!=='all'){now.setDate(now.getDate()-(d==='1'?1:d==='7'?6:0));start=dateKey(now);}$('#from').value=d==='all'?'':start;$('#to').value=d==='all'?'':d==='1'?start:end;
 document.querySelectorAll('[data-days]').forEach(b=>b.classList.toggle('chosen',b===quick));page=1;selected.clear();render();}});
-for(const id of ['search','ad-id','status','duplicate','source','from','to'])$('#'+id).addEventListener(['search','ad-id'].includes(id)?'input':'change',()=>{page=1;selected.clear();if(['from','to'].includes(id))document.querySelectorAll('[data-days]').forEach(b=>b.classList.remove('chosen'));render();});
+for(const id of ['search','ad-id','status','duplicate','source','order-site','from','to'])$('#'+id).addEventListener(['search','ad-id'].includes(id)?'input':'change',()=>{page=1;selected.clear();if(['from','to'].includes(id))document.querySelectorAll('[data-days]').forEach(b=>b.classList.remove('chosen'));render();});
 $('#rows').onchange=e=>{if(e.target.dataset.otherStatus&&e.target.value){updateStatus(e.target.dataset.otherStatus,e.target.value);return;}const id=e.target.dataset.select;if(id){e.target.checked?selected.add(id):selected.delete(id);render();}};$('#select-page').onchange=e=>{filtered().slice((page-1)*pageSize,page*pageSize).forEach(o=>e.target.checked?selected.add(o.id):selected.delete(o.id));render();};$('#page-size').onchange=event=>{
   pageSize=Number(event.target.value);
   page=1;
@@ -627,7 +650,7 @@ async function updateStatus(id,status,reason=''){
 async function copyText(text){try{await navigator.clipboard.writeText(text);toast('客户信息已复制');}catch{toast('复制未成功，请在详情中手动复制。');}}
 
 const pixelPlatforms={facebook:'FB',tiktok:'TikTok'};
-const pixelSites={ateliser:'ateliser.top',intaglios:'intaglios.top'};
+const pixelSites={ateliser:'旧站',intaglios:'新站'};
 const pixelProducts={emperor:'帝皇鹿精丸',lyw:'龙阳丸'};
 const pixelScope=(site,product)=>site+':'+product;
 const pixelDrafts=new Map(Object.keys(pixelSites).flatMap(site=>Object.keys(pixelProducts).map(product=>[pixelScope(site,product),{
