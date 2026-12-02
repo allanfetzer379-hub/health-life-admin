@@ -75,6 +75,7 @@ function normalizeOrder(o,role){
     id:o.id,displayId:o.display_id,name:o.name,phone:o.phone,createdAt:o.created_at,
     source:sourceLabel(o.source),adId:o.ad_id,ip:o.ip,device:o.device,
     ...(role==='admin'?{siteHost:orderSiteHost(o.source_url)}:{}),
+    ...(role==='staff'?{siteNumber:o.site_number===1||o.site_number===2?o.site_number:null}:{}),
     ipCountry:o.ip_country||'',ipCity:o.ip_city||'',
     product:o.product,quantity:o.quantity,price:o.price,status:o.status,notes:o.notes,
     invalidReason:o.invalid_reason,matches:o.matches||[],logs:o.logs||[],
@@ -93,12 +94,12 @@ async function loadOrderPages(role,fetchPage){
 export function loadOrders(role){
   if(role!=='admin'&&role!=='staff')return Promise.resolve([]);
   return loadOrderPages(role,(limit,offset)=>role==='staff'
-    ?rpc('staff_load_orders_v2',{p_limit:limit,p_offset:offset})
+    ?rpc('staff_load_orders_with_site',{p_limit:limit,p_offset:offset})
     :request('/rest/v1/orders?select='+adminOrderColumns+'&order=created_at.desc,id.asc&limit='+limit+'&offset='+offset,{auth:true}));
 }
 export function loadDeletedOrders(role){
   if(role!=='admin'&&role!=='staff')return Promise.resolve([]);
-  const endpoint=role==='staff'?'staff_load_deleted_orders':'admin_load_deleted_orders?select='+adminOrderColumns;
+  const endpoint=role==='staff'?'staff_load_deleted_orders_with_site':'admin_load_deleted_orders?select='+adminOrderColumns;
   return loadOrderPages(role,(limit,offset)=>rpc(endpoint,{p_limit:limit,p_offset:offset}));
 }
 export const setOrderDeleted=(id,deleted)=>rpc('set_order_deleted',{p_id:id,p_deleted:deleted});
@@ -113,7 +114,7 @@ export async function loadChangedOrders(role,ids){
       select:adminOrderColumns,id:'in.('+batch.map(id=>JSON.stringify(id)).join(',')+')'
     });
     const rows=role==='staff'
-      ?await rpc('staff_load_orders_by_ids',{p_ids:batch})
+      ?await rpc('staff_load_orders_by_ids_with_site',{p_ids:batch})
       :await request('/rest/v1/orders?'+query,{auth:true});
     changed.push(...rows.map(order=>normalizeOrder(order,role)));
   }

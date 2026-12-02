@@ -1,4 +1,4 @@
-import * as api from './api.js?v=20261202-order-site';
+import * as api from './api.js?v=20261202-staff-sites';
 import { createSiteProtectionSettings } from './site-protection.js?v=20261201-multisite';
 import { startOrderRealtime } from './order-realtime.js?v=20261112-orders';
 import {statuses,dateKey,normalizePhone,csv,ordersInDateRange} from './model.js?v=20261202-order-site';
@@ -25,15 +25,31 @@ const viewingDeletedOrders=()=>canViewDeletedOrders()&&listMode==='deleted';
 const staffTrash=()=>viewingDeletedOrders()&&currentRole==='staff';
 const listOrders=()=>viewingDeletedOrders()?deletedOrders:orders;
 const unknownOrderSite='@unrecorded';
-const orderSiteValue=order=>order.siteHost||unknownOrderSite;
-const orderSiteLabel=order=>order.siteHost||'未记录';
+const staffOrderSites=new Map([['1','站点 1'],['2','站点 2']]);
 const orderSiteSelect=$('#order-site');
+const canFilterOrderSite=()=>isAdmin()||currentRole==='staff';
+function orderSiteValue(order){
+  if(isAdmin())return order.siteHost||unknownOrderSite;
+  const number=String(order.siteNumber);
+  return staffOrderSites.has(number)?number:unknownOrderSite;
+}
+function orderSiteLabel(order){
+  if(isAdmin())return order.siteHost||'未记录';
+  return staffOrderSites.get(orderSiteValue(order))||'站点未记录';
+}
+function renderOrderSiteBadge(order){
+  if(!canFilterOrderSite())return '';
+  const prefix=isAdmin()?'站点 · ':'';
+  return `<span class="source-chip">${prefix}${esc(orderSiteLabel(order))}</span>`;
+}
 function renderOrderSiteFilter(){
-  orderSiteSelect.hidden=!isAdmin();
-  if(!isAdmin())return;
-  const sites=[...new Set(listOrders().map(order=>order.siteHost).filter(Boolean))].sort();
+  orderSiteSelect.hidden=!canFilterOrderSite();
+  if(!canFilterOrderSite())return;
+  const sites=isAdmin()
+    ?[...new Set(listOrders().map(order=>order.siteHost).filter(Boolean))].sort().map(site=>[site,site])
+    :[...staffOrderSites];
   const value=orderSiteSelect.value;
-  const choices=[['','全部站点'],...sites.map(site=>[site,site]),[unknownOrderSite,'站点未记录']];
+  const choices=[['','全部站点'],...sites,[unknownOrderSite,'站点未记录']];
   const options=orderSiteSelect.options;
   if(options.length===choices.length&&choices.every(([key],index)=>options[index].value===key))return;
   orderSiteSelect.innerHTML=choices.map(([key,label])=>`<option value="${esc(key)}">${esc(label)}</option>`).join('');
@@ -41,7 +57,7 @@ function renderOrderSiteFilter(){
 }
 function ordersInSelectedScope(){
   const dateOrders=ordersInDateRange(listOrders(),$('#from').value,$('#to').value);
-  const site=isAdmin()?orderSiteSelect.value:'';
+  const site=canFilterOrderSite()?orderSiteSelect.value:'';
   return site?dateOrders.filter(order=>orderSiteValue(order)===site):dateOrders;
 }
 const ordersLabel=()=>currentRole==='staff'?'我的订单':'全部订单';
@@ -392,7 +408,7 @@ function renderOrderRow(order){
   if(deleted&&!isAdmin()){
     return `<article class="order-row is-deleted" data-order="${id}">
       <div class="order-summary">
-        <div class="order-title"><strong class="short-id">${esc(displayId(order))}</strong></div>
+        <div class="order-title"><strong class="short-id">${esc(displayId(order))}</strong>${renderOrderSiteBadge(order)}</div>
         <div class="order-meta">
           <span>${esc(order.product)} × ${esc(order.quantity)}</span>
           <span>金额 <strong>NT$ ${order.price.toLocaleString()}</strong></span>
@@ -418,7 +434,7 @@ function renderOrderRow(order){
         <span class="short-id">${esc(displayId(order))}</span>${deleted?`<span class="customer">${esc(order.name)}</span>`:`<button class="customer" data-detail="${id}">${esc(order.name)}</button>`}
         <span class="badge ${order.isDuplicate?'dup':'fresh'}" title="${esc(duplicateReasons)}">${order.isDuplicate?'重粉':'新客户'}</span>
         <span class="source-chip">${esc(order.source)}</span><span class="ad-chip">广告 ID：${esc(order.adId||'未记录')}</span>
-        ${isAdmin()?`<span class="source-chip">站点 · ${esc(orderSiteLabel(order))}</span>`:''}
+        ${renderOrderSiteBadge(order)}
       </div>
       <div class="order-meta">
         <span>电话 <strong class="mono">${esc(order.phone)}</strong></span><span>${esc(order.product)} × ${order.quantity}</span>
@@ -469,7 +485,7 @@ function render(){
   const hasRange=!!(from||to);
   const orderLabel=isToday?'今日订单':hasRange?'区间订单':'全部订单';
   const dateScope=isToday?'今日':hasRange?'所选日期内':'';
-  const orderDetail=dateScope+(isAdmin()?(orderSiteSelect.value?'所选站点的订单':'收到的全部订单'):'分配给我的订单');
+  const orderDetail=dateScope+(orderSiteSelect.value?'所选站点的订单':isAdmin()?'收到的全部订单':'分配给我的订单');
   const stats=[
     [orderLabel,dateOrders.length,orderDetail,'▤'],
     ['待联系',dateOrders.filter(order=>order.status==='new').length,'及时联系，把握每次机会','◷'],
@@ -547,7 +563,7 @@ function openDetail(id,preserve=false){
       <dt>商品</dt><dd>${esc(order.product)} × ${order.quantity}</dd>
       <dt>订单金额</dt><dd>NT$ ${order.price.toLocaleString()}</dd>
       <dt>来源</dt><dd>${esc(order.source)}</dd><dt>广告来源 ID</dt><dd>${esc(order.adId||'未记录')}</dd>
-      ${isAdmin()?`<dt>下单站点</dt><dd>${esc(orderSiteLabel(order))}</dd>`:''}
+      ${canFilterOrderSite()?`<dt>下单站点</dt><dd>${esc(orderSiteLabel(order))}</dd>`:''}
       <dt>IP 地区</dt><dd>${esc(orderLocation(order)||'未识别')} <a class="geo-credit" href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">DB-IP</a></dd>
       ${isAdmin()?`<dt>下单 IP</dt><dd class="mono">${esc(order.ip||'未记录')}</dd><dt>下单设备</dt><dd>${esc(order.device||'未记录')}</dd>`:''}
     </dl>
