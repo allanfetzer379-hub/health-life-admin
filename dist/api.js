@@ -1,5 +1,5 @@
 import {config} from './config.js';
-import {sourceLabel} from './model.js?v=20261011-source';
+import {sourceLabel,orderSiteHost} from './model.js?v=20261202-order-site';
 const SESSION='nk-admin-auth-v1';
 let session;try{session=JSON.parse(sessionStorage.getItem(SESSION)||'null');}catch{}
 function save(s){session=s;if(s)sessionStorage.setItem(SESSION,JSON.stringify(s));else sessionStorage.removeItem(SESSION);}
@@ -69,39 +69,42 @@ export async function restoreLogin(){
 }
 export async function signOut(){try{if(session)await request('/auth/v1/logout?scope=local',{method:'POST',auth:true});}finally{save(null);}}
 export const rpc=(name,body={})=>request('/rest/v1/rpc/'+name,{method:'POST',body,auth:true});
-const adminOrderColumns='id,name,phone,created_at,source,ad_id,ip,device,ip_country,ip_city,product,quantity,price,status,notes,invalid_reason,matches,logs,assigned_staff_id,deleted_at,display_id';
-function normalizeOrder(o){
+const adminOrderColumns='id,name,phone,created_at,source,source_url,ad_id,ip,device,ip_country,ip_city,product,quantity,price,status,notes,invalid_reason,matches,logs,assigned_staff_id,deleted_at,display_id';
+function normalizeOrder(o,role){
   return {
     id:o.id,displayId:o.display_id,name:o.name,phone:o.phone,createdAt:o.created_at,
     source:sourceLabel(o.source),adId:o.ad_id,ip:o.ip,device:o.device,
+    ...(role==='admin'?{siteHost:orderSiteHost(o.source_url)}:{}),
     ipCountry:o.ip_country||'',ipCity:o.ip_city||'',
     product:o.product,quantity:o.quantity,price:o.price,status:o.status,notes:o.notes,
     invalidReason:o.invalid_reason,matches:o.matches||[],logs:o.logs||[],
     isDuplicate:o.is_duplicate??Boolean(o.matches?.length),assignedStaffId:o.assigned_staff_id,deletedAt:o.deleted_at||null
   };
 }
-async function loadOrderPages(fetchPage){
+async function loadOrderPages(role,fetchPage){
   const all=[];
   const limit=500;
   for(let offset=0;;offset+=limit){
     const rows=await fetchPage(limit,offset);
-    all.push(...rows.map(normalizeOrder));
+    all.push(...rows.map(order=>normalizeOrder(order,role)));
     if(rows.length<limit)return all;
   }
 }
 export function loadOrders(role){
-  return loadOrderPages((limit,offset)=>role==='staff'
+  if(role!=='admin'&&role!=='staff')return Promise.resolve([]);
+  return loadOrderPages(role,(limit,offset)=>role==='staff'
     ?rpc('staff_load_orders_v2',{p_limit:limit,p_offset:offset})
     :request('/rest/v1/orders?select='+adminOrderColumns+'&order=created_at.desc,id.asc&limit='+limit+'&offset='+offset,{auth:true}));
 }
 export function loadDeletedOrders(role){
   if(role!=='admin'&&role!=='staff')return Promise.resolve([]);
   const endpoint=role==='staff'?'staff_load_deleted_orders':'admin_load_deleted_orders?select='+adminOrderColumns;
-  return loadOrderPages((limit,offset)=>rpc(endpoint,{p_limit:limit,p_offset:offset}));
+  return loadOrderPages(role,(limit,offset)=>rpc(endpoint,{p_limit:limit,p_offset:offset}));
 }
 export const setOrderDeleted=(id,deleted)=>rpc('set_order_deleted',{p_id:id,p_deleted:deleted});
 export const deleteOrders=ids=>rpc('admin_delete_orders',{p_ids:ids});
 export async function loadChangedOrders(role,ids){
+  if(role!=='admin'&&role!=='staff')return [];
   const keys=[...new Set(ids)];
   const changed=[];
   for(let start=0;start<keys.length;start+=50){
@@ -112,7 +115,7 @@ export async function loadChangedOrders(role,ids){
     const rows=role==='staff'
       ?await rpc('staff_load_orders_by_ids',{p_ids:batch})
       :await request('/rest/v1/orders?'+query,{auth:true});
-    changed.push(...rows.map(normalizeOrder));
+    changed.push(...rows.map(order=>normalizeOrder(order,role)));
   }
   return changed;
 }
