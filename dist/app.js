@@ -4,6 +4,7 @@ import { startOrderRealtime } from './order-realtime.js?v=20261112-orders';
 import {statuses,dateKey,normalizePhone,csv,ordersInDateRange} from './model.js?v=20261202-order-site';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const employeeEntry=document.body.dataset.entry==='staff';
+const orderDownloadButton=$('#export');
 const siteProtection = createSiteProtectionSettings(document, api);
 let orders=[];let page=1,view='orders',selected=new Set(),activeId=null,toastTimer,listMode='all',displayIds=new Map();let pageSize=Number($('#page-size').value);
 let currentRole=null;
@@ -477,6 +478,7 @@ function render(){
   $('#list-title').firstChild.textContent=(trash?'已删除订单':ordersLabel())+' ';
   $('#stats').hidden=trash;
   $('.export-tools').hidden=trash||!isAdmin();
+  if(orderDownloadButton)orderDownloadButton.hidden=trash||!isAdmin();
   const pages=Math.max(1,Math.ceil(all.length/pageSize));
   page=Math.max(1,Math.min(page,pages));
   const rows=all.slice((page-1)*pageSize,page*pageSize);
@@ -518,7 +520,7 @@ function render(){
   $('#prev').disabled=page===1;
   $('#next').disabled=page===pages;
   const selectedIds=isAdmin()&&!trash?selectedOrderIds():[];
-  $('#selected-label').textContent=selectedIds.length?`已选择 ${selectedIds.length} 笔`:'未勾选时，导出目前筛选结果';
+  $('#selected-label').textContent=selectedIds.length?`已选择 ${selectedIds.length} 笔`:'未勾选时，下载目前筛选结果';
   $('#delete-selected').disabled=!selectedIds.length||selectedIds.some(id=>changingDeletedOrders.has(id));
   $('#select-page').checked=!!rows.length&&rows.every(order=>selected.has(order.id));
   $('#select-page').indeterminate=rows.some(order=>selected.has(order.id))&&!$('#select-page').checked;
@@ -616,7 +618,20 @@ $('#rows').onchange=e=>{if(e.target.dataset.otherStatus&&e.target.value){updateS
   render();
 };
 $('#delete-selected').onclick=deleteSelectedOrders;
-$('#prev').onclick=()=>{page--;render();};$('#next').onclick=()=>{page++;render();};$('#clear').onclick=clear;$('#empty-clear').onclick=clear;$('#refresh').onclick=refreshOrdersManually;$('#export').onclick=()=>{if(!isAdmin()||viewingDeletedOrders())return;const rows=selected.size?orders.filter(o=>selected.has(o.id)):filtered();if(!rows.length){toast('目前没有可导出的订单');return;}const a=document.createElement('a'),url=URL.createObjectURL(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}));a.href=url;a.download=`NK-orders-${dateKey(Date.now())}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(`已导出 ${rows.length} 笔订单`);};render();
+$('#prev').onclick=()=>{page--;render();};$('#next').onclick=()=>{page++;render();};$('#clear').onclick=clear;$('#empty-clear').onclick=clear;$('#refresh').onclick=refreshOrdersManually;
+if(orderDownloadButton)orderDownloadButton.onclick=()=>{
+  if(!isAdmin()||viewingDeletedOrders())return;
+  const rows=selected.size?orders.filter(order=>selected.has(order.id)):filtered();
+  if(!rows.length){toast('目前没有可下载的订单');return;}
+  const link=document.createElement('a');
+  const url=URL.createObjectURL(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}));
+  link.href=url;
+  link.download=`NK-orders-${dateKey(Date.now())}.csv`;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  toast(`已下载 ${rows.length} 笔订单`);
+};
+render();
 
 
 
